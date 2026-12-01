@@ -1,12 +1,12 @@
-# 第二关 C：真实 RGB-D 帧对与配准对照
+# 真实 RGB-D 帧对配准与 Open3D 对照
 
-启动日期：2026-11-13。更新日期：2026-11-15。参考位姿插值、误差评价、真实帧对对照、短序列累计、采样对照及换起点的基础实现与实验检查已完成。见 [帧对实测](../reports/stage02_rgbd_pair.md)、[短序列与失败区间](../reports/stage02_sequence.md)。当前 ICP 基线存在累积漂移，材料保留该局限。运行方法见 [README](../README.md#第二关帧对配准运行)。下文保留任务提出时的实现过程，第二关 Git 发布仍由学习者操作。
+本页说明参考位姿插值、真实帧对对照及误差计算。见[帧对实测](../reports/stage02_rgbd_pair.md)、[短序列与失败区间](../reports/stage02_sequence.md)和[运行命令](REPRODUCTION.md#rgb-d-帧对配准运行)。当前短序列 ICP 存在累积漂移。
 
-## 本关目标与实现过程
+## 对照协议
 
-先完成一个真实两帧配准入口：以同一输入、初值和阈值对比自己的 ICP 与 Open3D，再使用正确配时的参考相对位姿评估。两帧流程稳定后扩展到短序列与失败分析，届时才完成第二关。
+以相同输入、初值和阈值对比自实现 ICP 与 Open3D，再通过按 RGB 时间插值的参考相对位姿计算误差。
 
-## 现在先写的完整任务
+## 帧对配准流程
 
 新建 `scripts/register_rgbd_pair.py`，复用 TUM 读取、时间关联、反投影与现有 ICP。
 
@@ -61,7 +61,7 @@ reference = o3d.pipelines.registration.registration_icp(
 
 此处放宽 fitness 的变化门槛，让 RMSE 变化主要决定提前停止。当前 Open3D legacy 实现使用相邻轮差值比较。当前自实现记录轮初误差，但先更新 T 再判断停止，可能比库的更新后判断多执行一轮；此外 while 与库内部严格比较的边界也有差异。实验记录应说明这些规则；若比较同等停止条件，需要先统一停止时机。最终结果均用同一个外部评价器计算，不要求两种实现逐元素完全相同。
 
-参考：[registration_icp API](https://www.open3d.org/docs/release/python_api/open3d.pipelines.registration.registration_icp.html)、[v0.19 实现](https://github.com/isl-org/Open3D/blob/v0.19.0/cpp/open3d/pipelines/registration/Registration.cpp)。新接口没见过时先看参数含义，再接入当前程序。
+参考：[registration_icp API](https://www.open3d.org/docs/release/python_api/open3d.pipelines.registration.registration_icp.html)、[v0.19 实现](https://github.com/isl-org/Open3D/blob/v0.19.0/cpp/open3d/pipelines/registration/Registration.cpp)。
 
 ### 4. 显示、保存和共同几何评价
 
@@ -73,13 +73,13 @@ reference = o3d.pipelines.registration.registration_icp(
 
 这些几何指标没有使用真实对应标签，不足以单独证明位姿准确。当前先把真实帧对与同条件库对照跑通。
 
-## 紧接着完成：参考相对位姿与误差
+## 参考相对位姿与误差
 
 正式报告旋转、平移误差前，先把参考位姿配到每帧 RGB 时间：平移采用线性插值，旋转采用 SLERP；超出参考时间范围则跳过，不外推。RGB-depth 残余时间差也要记录，插值不消除传感器噪声和深度时间不同步。
 
-### 当前任务：参考位姿评价器
+### 参考位姿插值
 
-在 `rgbd_map/geometry.py` 中由学习者新增：
+`rgbd_map/geometry.py` 中的参考位姿接口：
 
 ```python
 def interpolate_pose(timestamp, pose_timestamps, poses):
@@ -102,11 +102,11 @@ target_time = rgb_records[target_record['rgb_index']][0]
 
 新接口只负责按时间取得参考位姿；不改动 ICP 的点对应、初值或更新过程。
 
-小规模数学检查与这次函数一起验收：参考时间 0 秒、2 秒；位置分别 `[0,0,0]`、`[2,0,0]`，旋转分别为绕 Z 轴 0°、90°。查询 1 秒，应得到位置 `[1,0,0]` 与绕 Z 轴 45°的旋转；查询两个端点应恢复端点位姿；超出范围应报错。此处为预期检查值，不是已经完成的学习者实测。
+插值自检：参考时间为 0 秒、2 秒；位置为 `[0,0,0]`、`[2,0,0]`，旋转为绕 Z 轴 0°、90°。查询 1 秒应得到 `[1,0,0]` 与绕 Z 轴 45°的旋转；端点应保持原位姿，超出范围应报错。这里的数值是预期值。
 
 学习入口：[NumPy interp](https://numpy.org/doc/stable/reference/generated/numpy.interp.html) 的 x/xp/fp 参数；下方 SciPy Slerp 的已知时刻、已知旋转、查询时刻示例。先理解线性插值直觉和接口，不要求自己推导 SLERP。
 
-新知识学习入口：[SciPy Slerp](https://docs.scipy.org/doc/scipy/reference/generated/scipy.spatial.transform.Slerp.html)。它在两个已知旋转之间插出指定时间的旋转，可直接调用库。到这一部分先解释接口与时间关系，再由学习者实现，不要求推导四元数插值公式。
+旋转插值使用 [SciPy Slerp](https://docs.scipy.org/doc/scipy/reference/generated/scipy.spatial.transform.Slerp.html)，在已知旋转之间按时间求值。
 
 若 `T_wc_source`、`T_wc_target` 分别表示两帧相机到数据集世界的参考变换，则：
 
@@ -118,7 +118,7 @@ T_target_source_ref = inv(T_wc_target) @ T_wc_source
 
 两次调用 interpolate_pose 得到 T_wc_source、T_wc_target 后，按上述公式计算 T_ref。这里得到的是与 ICP 相同方向的参考相对变换，而不是两帧位置直接相减。
 
-在 `rgbd_map/registration.py` 中由学习者新增：
+`rgbd_map/registration.py` 中的评价接口：
 
 ```python
 def evaluate_pose(T_est, T_ref):
@@ -133,11 +133,11 @@ def evaluate_pose(T_est, T_ref):
 
 届时报告两种方法相对于这个参考的旋转角误差与平移误差，并保持同一 source→target 方向；旋转矩阵元素最大差不是角度误差。
 
-## 后续迁移和工程交付
+## 配准间隔与短序列
 
 - 用同一程序比较 `(source=5, target=0)`、`(source=10, target=0)`、`(source=20, target=0)` 三个帧对。保持变换方向为后续 source→第 0 组 target，记录 source/target 关联索引。
 - 已增加命令行参数，支持数据目录、source/target 关联索引、体素大小、对应距离阈值、最大轮数、停止容差、输出目录和可选显示；自动保存三状态指标、变换矩阵、迭代记录和配准点云。
 - 再扩展到短序列：每个新帧向上一帧配准并累计到首帧坐标，展示估计拼接与提供位姿拼接的差异，分析漂移。具体累计和轨迹评价协议在两帧通过后讲解。
-- 最终整理真实帧对对照、失败案例与短序列，再由学习者执行第二关的 Git 提交和上传；助手检查内容与结果。
+- 真实帧对、失败案例和短序列的执行命令见[复现指南](REPRODUCTION.md#rgb-d-帧对配准运行)。
 
 本任务与后续图文模型无关，先把几何配准做扎实。

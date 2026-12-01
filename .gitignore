@@ -23,4 +23,7 @@ cache/
 *.ply
 *.pcd
 *.bag
+# Personal learning notes; public guides and measured reports remain tracked.
+/docs/ROADMAP.md
+/docs/STAGE_06.md
 # Keep selected small illustrations and measured reports under assets/ and reports/.

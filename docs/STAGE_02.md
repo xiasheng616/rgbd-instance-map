@@ -1,10 +1,10 @@
-# 第二关：从对应点刚体拟合到 ICP 配准
+# 对应点刚体拟合与 ICP 配准
 
-启动日期：2026-11-10。更新日期：2026-11-15。状态：A 对应点拟合、B 合成 ICP、C 真实帧对与短序列的基础实现和实验检查已完成，包含采样对照及换起点独立迁移。当前 ICP 基线存在明显漂移，失败区间保留。见 [A 实测记录](../reports/stage02_rigid_fit.md)、[B 实测记录](../reports/stage02_icp_synthetic.md)、[C 实现说明](STAGE_02_RGBD.md) 和 [短序列结果](../reports/stage02_sequence.md)。Git 发布由学习者执行。
+刚体拟合和点到点 ICP 已在合成数据及真实帧对上检查；短序列保留采样对照、换起点复测及明显漂移案例。见[刚体拟合](../reports/stage02_rigid_fit.md)、[合成 ICP](../reports/stage02_icp_synthetic.md)、[真实帧对复现](STAGE_02_RGBD.md)和[短序列结果](../reports/stage02_sequence.md)。
 
-## 本关最终交付
+## 实现范围
 
-一个可诊断的两帧配准器，以及使用估计相对变换的短序列拼接。学习者自己实现刚体拟合、最近邻对应筛选、点到点 ICP 迭代和误差计算；NumPy SVD、KD-tree、Open3D 显示与基线可以使用。
+实现对应点刚体拟合、最近邻对应筛选、点到点 ICP 迭代和误差计算；使用 NumPy SVD 和 SciPy KD-tree，Open3D 用于显示和配准对照。
 
 | 顺序 | 完整任务 | 验收重点 |
 |---|---|---|
@@ -14,11 +14,11 @@
 
 先把一个完整的对应点拟合任务做通，再接 ICP；不为每个语法或打印项单独设关。
 
-## A：你这次写什么
+## 刚体拟合入口
 
 新增两个文件：
 
-- `rgbd_map/registration.py`：放可复用的 `estimate_rigid_transform(source, target)`，由你实现核心算法。
+- `rgbd_map/registration.py`：可复用函数 `estimate_rigid_transform(source, target)`。
 - `experiments/demo_rigid_fit.py`：生成已知答案的点对、调用估计器、评估并可选显示。
 
 先使用当前环境在 CPU 运行，不需要新的数据集或模型依赖。复用 `rgbd_map/geometry.py` 中的 `transform_points()`。
@@ -38,7 +38,7 @@ def estimate_rigid_transform(source, target):
 
 ## 生成具有已知答案的数据
 
-把下面的数据生成部分放进 `experiments/demo_rigid_fit.py`，核心估计函数仍由你写：
+`experiments/demo_rigid_fit.py` 中的合成点构造示例如下：
 
 ```python
 import numpy as np
@@ -106,7 +106,7 @@ t = c_target - R @ c_source
 
 ### 6. 组装 4×4 矩阵
 
-复用第一关的组装方式：左上角填 R、右上角填 t、最后一行是 `[0, 0, 0, 1]`。返回 T。
+左上角填 R，右上角填 t，最后一行是 `[0, 0, 0, 1]`。返回 T。
 
 ## 检查与验收
 
@@ -131,9 +131,9 @@ rmse = np.sqrt(np.mean(np.sum((aligned - target) ** 2, axis=1)))
 
 **独立迁移验收：** 换成包含多个轴的旋转和另一组平移，再向 target 加入标准差 0.002 米的独立高斯噪声，用同一个估计函数报告恢复结果和残差。噪声下不要求误差为零，也不预设某个固定测量值。说明已知对应关系、去中心化和噪声残差各自的意义。
 
-第一版在一般位置的合成点上验证；后续再处理退化分布、错误对应和离群点。阶段演示入口用 `if __name__ == "__main__":` 保护，可复用算法放进函数。材料由助手协助整理，提交和上传由学习者执行。
+基础验证采用一般位置的合成点，不覆盖退化分布、错误对应和离群点。演示入口与可复用估计函数分离。
 
-## 没见过这些知识时怎么学
+## 参考资料
 
 1. **质心与去中心化**：先看本页步骤 1—2，手算两三个点的均值并验证去中心化后均值接近零，再用于当前拟合任务；不单设新的提交或验收。
 2. **SVD 接口**：看 [NumPy SVD](https://numpy.org/doc/stable/reference/generated/numpy.linalg.svd.html) 的二维矩阵说明、返回值和重构示例。只需先掌握 `U, S, Vt` 的含义和形状。
@@ -142,7 +142,7 @@ rmse = np.sqrt(np.mean(np.sum((aligned - target) ** 2, axis=1)))
 
 不需要先看完一门 SLAM 课。遇到不理解的矩阵，先问它表示什么、形状是什么，再写回代码。
 
-## 后面 B、C 的边界
+## ICP 与真实数据的评价范围
 
 - ICP 从原始相机坐标点云出发。若先用参考位姿对齐再宣称 ICP 独立估计成功，会混淆实验条件。
 - 参考位姿用于评价相对变换；真实数据正式旋转/平移误差比较前，完善时间插值与变换方向约定。

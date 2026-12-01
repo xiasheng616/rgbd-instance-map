@@ -1,10 +1,10 @@
-# 第三关 B：逐帧实例点云导出与独立迁移
+# 逐帧三维实例观测：导出验证与分割失败
 
 2026-11-16 准备分割缓存，2026-11-18 完成椅子主样例和床样例的几何导出检查。
 
 ## 模型与运行
 
-复用学习者既有 `E:\shixi\grounded_sam_project\predict.py`，源码未修改。推理使用 `grounded_sam` 环境与本地缓存权重，几何处理继续使用既有几何环境。
+二维分割复用同级目录 `../grounded_sam_project/predict.py`（Grounding DINO + SAM 2）。推理使用独立环境及本地权重缓存，几何处理使用几何依赖。
 
 - 检测器：`IDEA-Research/grounding-dino-tiny`。
 - 分割器：`facebook/sam2.1-hiera-tiny`。
@@ -13,7 +13,7 @@
 - 当前选择主体更完整的关联记录 372、380、388，保留原始文件名，将 RGB 副本放入 `outputs/stage03_chair_views_rgb/`。
 - 当前缓存输出目录：`outputs/stage03_chair_views_masks/`，入口文件为 `results.json`。
 
-分割缓存由既有前端生成。三维导出使用学习者编写的 `scripts/extract_instances.py`。
+分割缓存由既有前端生成。三维导出使用自实现的 `scripts/extract_instances.py`。
 
 ## 主样例实测
 
@@ -31,7 +31,7 @@
 
 ```powershell
 conda activate grounded_sam
-python E:\shixi\grounded_sam_project\predict.py --source E:\shixi\rgbd_instance_map\outputs\stage03_chair_views_rgb --text "a chair." --output E:\shixi\rgbd_instance_map\outputs\stage03_chair_views_masks
+python ../grounded_sam_project/predict.py --source outputs/stage03_chair_views_rgb --text "a chair." --output outputs/stage03_chair_views_masks
 ```
 
 导出结果位于 `outputs/stage03_observations/`，包含 `observations.json` 和三份经 0.02 米体素下采样的 PLY。已复核 PLY 的世界坐标与 RGB，并重新计算点数、质心和包围盒，与 JSON 记录一致。代码审查确认已加入掩码读取失败、尺寸检查和无有效点时的处理。
@@ -40,7 +40,7 @@ python E:\shixi\grounded_sam_project\predict.py --source E:\shixi\rgbd_instance_
 
 ## 独立迁移与床的分割失败案例
 
-使用关联记录 200、210、220 的床视角，提示词为 `a bed.`。RGB 缓存在 `outputs/stage03_bed_rgb/`，掩码在 `outputs/stage03_bed_masks/`。学习者用同一套几何代码导出到 `outputs/stage03_bed_observations/`。
+使用关联记录 200、210、220 的床视角，提示词为 `a bed.`。RGB 缓存在 `outputs/stage03_bed_rgb/`，掩码在 `outputs/stage03_bed_masks/`。使用同一套几何代码导出到 `outputs/stage03_bed_observations/`。
 
 | 图片主名 | 掩码主要覆盖 | 掩码像素 | 有效深度像素 | 导出 PLY 点数 |
 |---|---|---:|---:|---:|
@@ -50,7 +50,7 @@ python E:\shixi\grounded_sam_project\predict.py --source E:\shixi\rgbd_instance_
 
 三份 PLY 的坐标和颜色均与根据原始深度、内参、位姿重算的结果一致，几何导出迁移通过。第二帧的掩码中只有 8 个像素被深度和置信度筛选合计排除，床面缺失在二维掩码中已可见。三帧观测质心两两相距约 0.58–0.79 米，反映了这组观测对床的覆盖差异。保留该组用于分析分割误差如何影响跨帧关联。[下一步进入 C](../docs/STAGE_03.md#c-跨帧关联与实例融合)
 
-B 的几何导出及独立迁移已验收，分割覆盖差异作为失败记录保留。后续使用椅子观测完成了跨帧关联、体素融合与错合并对照。[第三关 C 实测](../docs/STAGE_03.md#6-体素重叠对照实测)
+几何导出通过检查；床的分割覆盖差异仍保留为失败记录。椅子观测还用于[体素重叠和错合并对照](../docs/STAGE_03.md#6-体素重叠对照实测)。
 
 ## 边缘裁切预备组
 

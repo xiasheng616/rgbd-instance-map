@@ -1,6 +1,6 @@
-# 第五关：批量检索评估与多视角对照
+# 批量检索评估与首视角／多视角对照
 
-**小项目：用固定的查询与候选库评估三维实例检索。** 第四关手动检查了两句查询；第五关先把正确答案、排序、失败记录和指标写成可复跑的流程，再比较视觉输入的差异。
+固定场景、候选库和查询标签，比较使用首个有效视角与聚合多个视角时的检索结果。评估保留原始排序、错误记录和逐条指标。
 
 - A：复用现有特征库，批量计算 Top-1 和 MRR，确认评估本身没有错。
 - B：保持候选 ID、查询、编码器和裁剪方式相同，只比较每个实例的最早有效视角与全部视角聚合。用帧时间确定首视角，不按查询得分挑图。
@@ -10,17 +10,17 @@
 
 ### 1. 输入与输出
 
-你写 `scripts/evaluate_retrieval.py`，不修改第四关的查询、编码、建图或聚合代码。准备好的查询表位于 [experiments/fixtures/stage05_queries.json](../experiments/fixtures/stage05_queries.json)：场景 `47333462` 中，床是 `map_id=1`、椅子是 `map_id=2`。前两句沿用第四关，其余是同两个物体的不同描述。在看本轮分数前固定标签和文本；跑完不要删掉失败的查询。
+评估入口 `scripts/evaluate_retrieval.py` 读取[固定查询表](../experiments/fixtures/stage05_queries.json)。场景 `47333462` 中，床是 `map_id=1`、椅子是 `map_id=2`。标签和文本在查看本轮分数之前确定，失败的查询仍进入统计。
 
-- `--features`：第四关的 `instance_features.json`；同目录的 `instance_embeddings.npy` 是候选库。
+- `--features`：实例特征索引 `instance_features.json`；同目录的 `instance_embeddings.npy` 是候选库。
 - `--queries`：含 `scene_id` 和 `queries` 的 JSON。每条含 `query_id`、`text`、`target_map_id`。
 - `--output`：输出目录。写 `per_query.json`（每条保留查询字段、`top1_map_id`、`top1_cosine`、`target_rank`）及 `summary.json`（`scene_id`、`num_queries`、`num_candidates`、`top1_accuracy`、`mrr`）。
 
 这里是**闭集**评估：每条查询的正确对象都应在候选库中。两份 JSON 的场景 ID 要一致，`feature_index` 要恰好覆盖矩阵行号、每个 ID 对应一个候选，查询集不能为空。如果目标 ID 不在库里，报出对应的 `query_id`，不要跳过或当作有效负例。
 
-### 2. 你要实现的流程
+### 2. 评价实现
 
-1. **批量编码。** 参考 [第四关的查询脚本](../scripts/query_instance_map.py) 的本地加载与预处理。不要直接 import 该脚本，它在模块顶层解析命令行。新入口本次只加载一次模型，给 tokenizer 传文本列表；仍转小写、补齐或截断到 64 token，输出沿最后一维做 L2 归一化。不加 `[0]`，保留每条查询的向量。
+1. **批量编码。** 与[单条查询](../scripts/query_instance_map.py)共用本地模型和文本预处理配置。入口只加载一次模型，批量将文本转小写、补齐或截断到 64 token，对每条文本向量做 L2 归一化。
 2. **矩阵打分。** 查询矩阵形状是 `(Q, 768)`，实例矩阵形状是 `(N, 768)`。一行对应一句查询，一列对应候选矩阵的一行。
 
    ```python
@@ -41,9 +41,9 @@ python -m scripts.evaluate_retrieval --features outputs/stage04_retrieval_instan
 
 验收：分数矩阵为 `(6, 2)`，逐条报告有 6 条。前两条的 Top-1 应复现 ID 2 和 ID 1；批量与逐句编码的相似度可有小数误差。其余四条和汇总以实跑为准。六句话对应两个物体，即使全部命中，也不能当成六个独立实例或泛化准确率。
 
-### 4. 独立验收：把正确答案故意放到第二或第三
+### 4. 合成测试：乱序候选及非首位正例
 
-把下列例子喂给你写的纯评估函数（不加载模型）。候选矩阵列顺序是 ID 10、42、90，但 JSON 元数据行顺序故意打乱。
+以下用例只验证纯评估函数，不加载模型。候选矩阵列顺序是 ID 10、42、90，JSON 元数据行顺序故意打乱。
 
 ```python
 import numpy as np
@@ -62,17 +62,17 @@ queries = [
 ]
 ```
 
-正确名次应为 `[1, 2, 3]`，Top-1 为 `1/3`，MRR 为 `(1 + 1/2 + 1/3) / 3 = 11/18 ≈ 0.611111`。这个用例同时检查了列号映射和失败项没有从统计中漏掉。交付你写的入口、真实两份输出和这组独立验收结果，再进入 B。
+正确名次应为 `[1, 2, 3]`，Top-1 为 `1/3`，MRR 为 `(1 + 1/2 + 1/3) / 3 = 11/18 ≈ 0.611111`。此用例检查矩阵列号映射、非首位命中和错误项的计入。
 
 ### 5. A 阶段实测
 
-学习者的正式输出保存在 `outputs/stage05_retrieval_a/`：6 条查询针对 2 个候选，逐条核对正确目标名次均为 1，Top-1 和 MRR 均为 1.0。独立入口 `python -m experiments.check_retrieval_metrics` 通过了三候选乱序样例，返回名次 `[1, 2, 3]`，并独立核算 Top-1 = 1/3、MRR = 11/18。合成案例和正式入口已分开。
+正式输出保存在 `outputs/stage05_retrieval_a/`：6 条查询针对 2 个候选，逐条核对正确目标名次均为 1，Top-1 和 MRR 均为 1.0。独立入口 `python -m experiments.check_retrieval_metrics` 通过了三候选乱序样例，返回名次 `[1, 2, 3]`，并独立核算 Top-1 = 1/3、MRR = 11/18。合成案例和正式入口已分开。
 
 ## B 首视角与多视角对照
 
 ### 1. 实现首视角输入构造
 
-由学习者新建 `experiments/make_first_view_features.py`。参数 `--features` 指向第四关的逐视角 `features.json`，需要其同目录的 `view_embeddings.npy`；`--output` 为新的首视角输入目录。先写纯函数 `select_first_views(rows)`，只负责挑选行，不写文件：
+`experiments/make_first_view_features.py` 用 `--features` 指向逐视角 `features.json` 及同目录的 `view_embeddings.npy`，`--output` 为首视角输入目录。`select_first_views(rows)` 负责选择索引：
 
 1. 按 `map_id` 把记录分组。复用 `by_map.setdefault(row["map_id"], []).append(row)`。
 2. 对每组用 `min(group, key=...)` 获取时间最早的记录。帧时间的取法：
@@ -96,9 +96,9 @@ python -m scripts.evaluate_retrieval --features outputs/stage05_first_view_insta
 
 预期首视角特征来源为床 ID 1 的 `[0]`，椅子 ID 2 的 `[1]`；多视角原库是 `[0]` 和 `[1, 2, 3]`。两边候选数都必须为 2。用 `query_id` 对齐两份 `per_query.json`，比较每条的 `target_rank` 和汇总的 Top-1 / MRR。若排名都没变，结论就是这六条查询没有观察到排名收益，不把分数波动写成准确率提升。床本来只有一个视角，实际改变的只有椅子的表示。
 
-### 3. 独立验收
+### 3. 输入乱序回归测试
 
-直接把同一份 `rows` 的副本用 `list(reversed(rows))` 倒序后，传给你写的 `select_first_views`。不需要再建一个测试文件，临时调用两次即可。两次都应返回相同的 `{map_id: feature_index}`，即 `{1: 0, 2: 1}`。这个场景里如果错误地拿每组第一条，倒序后椅子会选成 `3`，因此它确实能检验是否按时间选帧。
+原始 `rows` 与倒序副本应返回相同的 `{map_id: feature_index}`，即 `{1: 0, 2: 1}`。若错误地使用每组第一条，倒序时椅子会选成 `3`。
 
 要区分「最早时间」和「最小特征索引」，再用这两条记录调用同一个函数。应选索引 `9`，因为 `1.0` 秒比 `2.0` 秒早：
 
@@ -123,7 +123,7 @@ assert select_first_views(test_rows)[0]["feature_index"] == 9
 
 ## C 迁移到未调参的场景
 
-先将既有 `scripts/extract_instances.py` 做成可复用入口。**本步不新建 Python 文件、不改几何或分割规则。** 由学习者用 `argparse` 接入：
+`scripts/extract_instances.py` 将场景输入和输出暴露为命令行参数，不改变几何或分割规则：
 
 - `--scene`（`type=Path`）：场景目录，赋给现有 `scene_dir`，由 `scene_dir.name` 保持场景 ID。
 - `--masks`（`type=Path`）：包含 `results.json` 和掩码图片的目录，赋给 `mask_dir`。
@@ -143,7 +143,7 @@ python -m scripts.extract_instances --scene data/arkitscenes/raw/Training/473334
 
 ### 场景参数回归实测
 
-最终版正例 `outputs/stage05_c_extract_recheck/` 的 `observations.json` 与第三关逐项一致，三份 PLY 的 SHA-256 分别与原版相同。传入不存在的场景路径时，脚本在读取该路径下的 `lowres_wide.traj` 时报 `FileNotFoundError`，未生成报告。此项验证的是场景参数没有被旧目录覆盖，不是留出场景检索结果。
+回归样例 `outputs/stage05_c_extract_recheck/` 的 `observations.json` 与原观测导出逐项一致，三份 PLY 的 SHA-256 分别与原版相同。若场景路径不存在，读取 `lowres_wide.traj` 会报 `FileNotFoundError`，不生成报告。此检查验证参数未被旧目录覆盖，不是留出场景检索结果。
 
 ### 在下载帧之前筛选标注
 
@@ -164,7 +164,7 @@ foreach ($sceneId in '47333431','47333440','47333452') {
 
 ### 留出场景 47333452：下载与预览
 
-根据学习者读取的标注，固定选择 Validation 序列 `47333452`（访次 `467172`），其中有椅子 5 把、床 1 张、桌子 4 张。相比其他两个筛过的候选，它保留了开发时的椅子和床类别，并能增加真实候选。在查看检索结果前确定场景；无需把所有标注对象或所有 RGB 帧都送进模型。
+根据标注，固定选择 Validation 序列 `47333452`（访次 `467172`），其中有椅子 5 把、床 1 张、桌子 4 张。相比其他两个筛过的候选，它保留了开发时的椅子和床类别，并能增加真实候选。在查看检索结果前确定场景；无需把所有标注对象或所有 RGB 帧都送进模型。
 
 在项目根目录的 PowerShell 运行。下载命令只取这个序列的四个 ZIP、轨迹和标注。下载失败时保留未完成的 `.part`，不会将其当作正式文件；重跑会跳过已经下载的正式文件。
 
@@ -273,9 +273,9 @@ python -m scripts.export_instance_views --instances outputs/stage05_c_47333452_m
 
 保留全部 8 个原始地图候选，首视角和全视角不做人工删减，不修改检测或关联阈值。检索评价单位是**真实物体**，而不是某一个预选的地图编号。因此一个物体允许对应多个正确 ID；取其中最先出现的名次计算 Top-1 和 MRR。地图重复和检测误标另外记录，这两个指标不代表地图质量。
 
-由学习者改已有的 [scripts/evaluate_retrieval.py](../scripts/evaluate_retrieval.py)，让查询可用 `target_map_ids` 列表。旧入口仍接受 `target_map_id`。每条查询检查正确 ID 集合非空、所有 ID 都存在于候选库，然后在完整排序中取第一个命中的名次。指标公式、图文编码和地图代码不改。例：正确集合是 `{4, 8}`，排名为 `[8, 7, 4]` 时名次为 1，排名为 `[7, 8, 4]` 时为 2。
+[批量评价入口](../scripts/evaluate_retrieval.py)接受 `target_map_ids` 列表，也兼容单值 `target_map_id`。正确 ID 集合不能为空且所有 ID 必须出现在候选库中。若正例为 `{4, 8}`，排名 `[8, 7, 4]` 的命中名次为 1，排名 `[7, 8, 4]` 的命中名次为 2。
 
-由学习者新建 `experiments/fixtures/stage05_queries_47333452.json` 保存以下固定查询。正样本来自查看点云和裁剪图，不根据检索得分增删候选或修改答案。
+固定查询在 `experiments/fixtures/stage05_queries_47333452.json`。正样本通过点云和裁剪图核对，不根据相似度改候选或答案。
 
 ```json
 {
@@ -312,11 +312,11 @@ python -m scripts.evaluate_retrieval --features outputs/stage05_c_47333452_multi
 
 ### C 阶段实测
 
-学习者已完成两组评估。逐项核对到 15 条视角特征、相同的 8 个原始地图 ID、相同的 8 条查询与多答案标注；两个实例矩阵均为 `(8, 768)`，按源索引复算与落盘结果一致。两组 Top-1 都是 8/8，MRR 都是 1.0，没有查询改变第一个正确结果的名次。查询 `fridge_02` 的第一名 ID 从 5 换到 6，但两者都是事先核定的同一台冰箱。[逐条结果与报告](../reports/stage05_retrieval_comparison.md)
+已完成两组评估。逐项核对到 15 条视角特征、相同的 8 个原始地图 ID、相同的 8 条查询与多答案标注；两个实例矩阵均为 `(8, 768)`，按源索引复算与落盘结果一致。两组 Top-1 都是 8/8，MRR 都是 1.0，没有查询改变第一个正确结果的名次。查询 `fridge_02` 的第一名 ID 从 5 换到 6，但两者都是事先核定的同一台冰箱。[逐条结果与报告](../reports/stage05_retrieval_comparison.md)
 
 ### 第二个留出场景：相似物体或部分遮挡
 
-固定候选为 ARKitScenes Validation 序列 `47333440`，访次 `467176`，不同于开发场景的 `467138` 与已评估留出场景的 `467172`。[官方划分](https://github.com/apple-aiml-research/ARKitScenes/blob/main/raw/raw_train_val_splits.csv#L3441-L3450)。学习者先前读到的标注包含三把椅子、五个柜子以及洗衣机、马桶和水槽；当前仅确认标注类别，不确认相似椅子的可见性、遮挡或可用配对帧。
+固定候选为 ARKitScenes Validation 序列 `47333440`，访次 `467176`，不同于开发场景的 `467138` 与已评估留出场景的 `467172`。[官方划分](https://github.com/apple-aiml-research/ARKitScenes/blob/main/raw/raw_train_val_splits.csv#L3441-L3450)。标注包含三把椅子、五个柜子以及洗衣机、马桶和水槽；当前仅确认标注类别，不确认相似椅子的可见性、遮挡或可用配对帧。
 
 先采集下列画面证据，再冻结该场景的选帧，不根据检索得分挑样本：
 
@@ -331,7 +331,7 @@ python -m scripts.evaluate_retrieval --features outputs/stage05_c_47333452_multi
 以下在项目根目录的 PowerShell 运行。前半段只下载指定序列的低分辨率 RGB、深度、置信度、内参、轨迹和标注；后半段在场景根目录解压。下载地址与文件命名来自[官方下载脚本](https://github.com/apple-aiml-research/ARKitScenes/blob/main/download_data.py)。不会改动之前的场景。
 
 ```powershell
-Set-Location E:\shixi\rgbd_instance_map
+# 从仓库根目录运行
 $hardSceneId = '47333440'
 $hardSceneDir = "data/arkitscenes/raw/Validation/$hardSceneId"
 $hardSceneUrl = "https://docs-assets.developer.apple.com/ml-research/datasets/arkitscenes/v1/raw/Validation/$hardSceneId"
@@ -409,7 +409,7 @@ foreach ($sceneId in '42446540','42897564') {
 按固定顺序先只看 `42446540`，不在此时下载备用场景。下面只生成一个场景的 `lowres_wide.zip`、解压后的 RGB 和一张预览图。生成的预览是 `outputs/stage05_c_42446540_rgb_preview/contact_sheet.jpg`。不新建 Python 源文件。
 
 ```powershell
-Set-Location E:\shixi\rgbd_instance_map
+# 从仓库根目录运行
 $altSceneId = '42446540'
 $altRoot = "data/arkitscenes/raw/Validation/$altSceneId"
 $altRgbArchive = Join-Path $altRoot 'lowres_wide.zip'
@@ -462,7 +462,7 @@ print(f"rgb_frames={len(frames)}, preview={out}")
 在项目根目录运行。下面只补深度、置信度、内参、轨迹和标注，**跳过已经下载和解压的 RGB**。ZIP 解压到场景目录。文件命名依据 [ARKitScenes 官方下载脚本](https://github.com/apple-aiml-research/ARKitScenes/blob/main/download_data.py)。
 
 ```powershell
-Set-Location E:\shixi\rgbd_instance_map
+# 从仓库根目录运行
 $sceneDir = 'data/arkitscenes/raw/Validation/42446540'
 $sceneUrl = 'https://docs-assets.developer.apple.com/ml-research/datasets/arkitscenes/v1/raw/Validation/42446540'
 $remainingModes = @('lowres_depth','confidence','lowres_wide_intrinsics')
@@ -556,7 +556,7 @@ python -m scripts.export_instance_views --instances outputs/stage05_c_42446540_m
 
 本次公开结果应区分两种情况：ID 2 与 ID 7 能用局部花纹属性区分，可用于**同类物体检索**；条纹夹克椅没有独立的 ID，是上游漏分/混合掩码，不能作为闭集检索失败来计算 Top-1 和 MRR。这里只能观察对相似椅子的排名变化，不能评价多视角是否恢复了被外套遮住的目标。只有 ID 1（3 个视角）和 ID 2（2 个视角）的聚合特征会改变；ID 7 在两组都只用同一帧。
 
-由学习者新建 `experiments/fixtures/stage05_queries_42446540.json`。不改模型、候选集合、裁剪或评估函数。两个可辨认物体各写两条描述；以下文本和答案在推理之前固定：
+固定查询在 `experiments/fixtures/stage05_queries_42446540.json`。两个可辨认物体各有两条描述，文本和答案在推理之前确定：
 
 ```json
 {

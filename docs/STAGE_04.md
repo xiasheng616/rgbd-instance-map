@@ -1,4 +1,4 @@
-# 第四关：多视角特征与文本检索
+# 实例视角编码、多视角聚合与文本检索
 
 整体目标是给地图实例关联多个 RGB 视角，提取并聚合图像特征，再用文本查找对应的 `map_id`，返回可核对的视角图。A 的视角导出、B 的图像特征与裁剪对照、C 的多视角聚合均已验收，当前进入 D 的文本查询。
 
@@ -33,7 +33,7 @@ print(lookup[(obs["frame_id"], obs["local_id"])])  # second.png
 
 输出到 `outputs/stage04_chair_views/`。图像以 `instance_<map_id>_<frame_id>_<local_id>.png` 命名。另存 `views.json`，顶层记录 `scene_id` 和 `instances`。每个实例保存 `map_id`、`label` 和 `views`，每条视角至少含 `frame_id`、`local_id`、`crop_file`。这份视角索引会作为后续特征提取的输入。
 
-### 3. 验收与独立实现
+### 3. 裁剪与索引检查
 
 - 主任务导出 `map_id=1` 的三张椅子裁剪图，核对帧名、图片内容和 `views.json` 引用。检查同为 `local_id=1` 的三个视角都被保留。
 - 独立实现用掩码的外接矩形做第二种裁剪。灰度读取 `mask_file` 后，用 `ys, xs = np.nonzero(mask > 0)` 找到前景坐标。左上角取 `xs.min()`、`ys.min()`，右下角取 `xs.max() + 1`、`ys.max() + 1`。检查掩码非空，再用相同的来源索引裁剪原 RGB，输出到另一个目录。比较两组裁剪覆盖的椅子与背景，保留定性差异供后续特征对照。
@@ -98,7 +98,7 @@ with torch.inference_mode():
 
 沿用 `argparse` 接收 `--views` 和 `--output`。用 `np.save` 将 `features.cpu().numpy()` 保存为 `view_embeddings.npy`，另存 `features.json`，顶层记录 `scene_id`、`model_id`、`crop_mode` 和 `rows`。每条 `rows` 记录包含 `feature_index`、`map_id`、`frame_id`、`local_id` 和 `crop_file`。从 0 开始编号，令 `rows[i]` 说明矩阵第 `i` 行是哪张图。
 
-### 3. 验收与独立实现
+### 3. 视角特征检查
 
 实现后在项目根目录运行同一编码器的两组输入。
 
@@ -110,7 +110,7 @@ python -m scripts.encode_instance_views --views outputs/stage04_chair_views/view
 python -m scripts.encode_instance_views --views outputs/stage04_chair_views_mask/views.json --output outputs/stage04_features_mask
 ```
 
-主任务检查检测框组重新读取后为 `float32` 的 `(3, 768)` 矩阵，所有数值有限、每行范数约为 1，与 JSON 三条来源一一对应。独立验收换到掩码外接框组，按 `(map_id, frame_id, local_id)` 配对，用归一化向量的点积计算每帧的余弦相似度。此处观察裁剪变化对特征的影响，下一步再聚合特征并加入多个实例做文本排序。
+检测框组重读后应为 `float32` 的 `(3, 768)` 矩阵，数值有限、每行范数约为 1，并与 JSON 来源一一对应。遮罩外接框组按 `(map_id, frame_id, local_id)` 配对，比较逐帧归一化向量的点积。
 
 ### 4. 逐视角特征实测
 
@@ -144,7 +144,7 @@ python -m scripts.aggregate_instance_features --features outputs/stage04_feature
 
 验收为一个 `map_id=1`，三个视角，矩阵形状 `(1, 768)`，范数约为 1。现有三行的平均向量归一化前范数约为 `0.981475`。
 
-独立验收复制这份输入到新目录，保留 `.npy` 的行顺序。把 JSON 里前两行的 `map_id` 改为 10，最后一行改为 42，再将 JSON 的 `rows` 重排为原顺序的 `[2, 0, 1]`。输出应有两个实例，视角数为 2 和 1，ID 42 的输出与其唯一输入向量一致（允许浮点误差）。此合成测试验证分组和索引，真实多物体图文检索将在加入场景中的其他物体后验收。
+合成回归用例复制输入并保留 `.npy` 的行顺序。把前两行的 `map_id` 改为 10，最后一行改为 42，再将 `rows` 重排为 `[2, 0, 1]`。预期 ID 10 有两个视角、ID 42 有一个，ID 42 的输出应与其唯一输入向量一致（允许浮点误差）。
 
 2026-11-21 实测。主样例输出 `(1, 768)`，ID `1` 来源为 `[0, 1, 2]`。独立输入的 JSON 行序为 `(42, 2)、(10, 0)、(10, 1)`，输出按 ID 形成 `(2, 768)` 矩阵，两行范数约为 1。ID `10` 的两视角向量与独立复算一致，ID `42` 与原始第 `2` 行的最大元素误差约为 `5.96e-8`。命令行重跑的输出与保存结果一致。
 
@@ -186,9 +186,9 @@ order = np.argsort(-scores)[:top_k]
 python -m scripts.query_instance_map --features outputs/stage04_instances_box/instance_features.json --query "a photo of a blue office chair" --top-k 1
 ```
 
-已用正式权重和学习者的查询脚本实测：`rank=1 map_id=1 cosine=0.158133 views=[0, 1, 2]`。该输入只有一个候选，用于检查查询链路与来源回查。
+已用正式权重和查询脚本实测：`rank=1 map_id=1 cosine=0.158133 views=[0, 1, 2]`。该输入只有一个候选，用于检查查询链路与来源回查。
 
-### 3. 独立验收：同一场景的两个真实物体
+### 3. 同一场景的双实例检索
 
 已有椅子和床缓存时可直接运行下方的合并命令。若从零准备，在场景 `47333462` 的 `lowres_wide/` 中选出 `47333462_57390.089.png`、`47333462_57390.889.png` 和 `47333462_57391.689.png`，复制到 `outputs/stage03_chair_views_rgb/`，保留文件名。床使用 `57372.880` 帧。以下命令假设已有配置好 Grounding DINO＋SAM 的 `grounded_sam` 环境，且 `grounded_sam_project` 与本仓库同级；否则替换 `predict.py` 路径。
 
@@ -205,7 +205,7 @@ python ../grounded_sam_project/predict.py --source data/arkitscenes/raw/Training
 | 椅子 | `outputs/stage03_chair_views_masks` | `outputs/stage03_observations` | 3 |
 | 床 | `outputs/stage03_bed_masks` | `outputs/stage03_bed_observations` | 1 |
 
-检测缓存会引用生成缓存时的图片路径，换机器时在本机重新生成。床的掩码覆盖不完整，点云仅保留可见部分；检索用原 RGB 的检测框裁剪。几何导出细节见[第三关 B](STAGE_03.md#b-的完整小项目逐帧三维实例观测导出器)。
+检测缓存会引用生成时的图片路径，换机器时需要重新生成。床的掩码覆盖不完整；检索使用原 RGB 的检测框裁剪。参阅[观测导出](STAGE_03.md#b-逐帧三维实例观测导出)。
 
 运行 `scripts/make_retrieval_inputs.py`，将以下输入合并到 `outputs/stage04_retrieval_inputs/`。两个输入的 `scene_id` 和坐标系应一致。脚本用 `extend` 展开两份报告里的记录，使输出列表仍然是一条记录对应一个字典。
 
@@ -236,4 +236,4 @@ python -m scripts.query_instance_map --features outputs/stage04_retrieval_instan
 
 ### 4. 双实例检索实测
 
-学习者用修正后的合并脚本完成独立运行，项目目录中已生成两份实例点云、四张视角裁剪和两行实例特征。床为 `map_id=1`（1 个视角），椅子为 `map_id=2`（3 个视角）。查询椅子时 ID 2 排第一（`0.158133`），查询床时 ID 1 排第一（`0.134168`）。两次使用同一份实例库。[来源核对、完整分数与限制](../reports/stage04_text_retrieval.md)
+使用修正后的合并脚本完成独立运行，项目目录中已生成两份实例点云、四张视角裁剪和两行实例特征。床为 `map_id=1`（1 个视角），椅子为 `map_id=2`（3 个视角）。查询椅子时 ID 2 排第一（`0.158133`），查询床时 ID 1 排第一（`0.134168`）。两次使用同一份实例库。[来源核对、完整分数与限制](../reports/stage04_text_retrieval.md)
