@@ -2,9 +2,19 @@
 
 从带相机位姿的 RGB-D 序列构建实例点云，用自然语言检索物体。结果返回地图实例 ID 和相似度，并可沿观测索引查回原始图像、裁剪及三维点云。
 
-![同一室内地图上的椅子与床检索示例](assets/stage04_text_retrieval.png)
+## 演示
 
-图中两条查询共享同一个候选库：查询办公室椅子时返回 ID 2，查询床时返回 ID 1。[双实例演示与得分](reports/stage04_text_retrieval.md) · [完整运行命令](docs/REPRODUCTION.md)
+### 文本查询定位三维实例
+
+![文本查询在同一张三维实例地图中轮流高亮椅子和床](assets/rgbd_text_retrieval.gif)
+
+在 ARKitScenes `47333462` 的同一候选库上，SigLIP 2 把办公室椅子查询排到 **ID 2**，床查询排到 **ID 1**。右侧显示实测余弦分数和 Top-1 的来源视角数，椅子实例由三帧观测融合。[检索结果](reports/stage04_text_retrieval.md) · [复现命令](docs/REPRODUCTION.md#双实例文本检索运行)
+
+### RGB-D 帧对配准
+
+![从同步视角比较 TUM RGB-D 帧对在点到点 ICP 前后的对齐](assets/rgbd_icp_pair.gif)
+
+在 TUM `freiburg1_desk` 上将源帧 `matches[10]` 配准到目标帧 `matches[0]`。两组共用同一显示视角和比例。自实现 ICP 将 0.10 m 阈值内的最近邻 RMSE 从 **63.98 mm 降至 25.16 mm**，有效对应比例从 **25.5% 升至 81.3%**。[帧对实验记录](reports/stage02_rgbd_pair.md) · [复现命令](docs/REPRODUCTION.md#rgb-d-帧对配准运行)
 
 ## 系统实现
 
